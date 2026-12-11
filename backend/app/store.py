@@ -10,6 +10,22 @@ import sqlite3
 from app.seed import SEED_ROWS
 
 
+class _Transaction:
+    """一次写事务的上下文：嵌套 edit 复用同一连接，按模块缓存各自的记录列表。"""
+
+    def __init__(self, db: sqlite3.Connection):
+        self.db = db
+        self.records: dict[str, list] = {}
+
+    def get(self, module: str) -> list:
+        if module not in self.records:
+            row = self.db.execute(
+                "SELECT records FROM modules WHERE name=?", (module,)
+            ).fetchone()
+            self.records[module] = json.loads(row[0]) if row else []
+        return self.records[module]
+
+
 class Store:
     def __init__(self):
         self.path = Path(os.environ.get("WORKBENCH_DB", "runtime/workbench.sqlite3"))
@@ -32,16 +48,27 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        """写事务；支持嵌套：内层复用外层连接，最外层退出时统一落库。"""
+        txn = self.active.get()
+        if txn is not None:
+            txn.get(module)
+            yield
+            return
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            txn = _Transaction(db)
+            token = self.active.set(txn)
             try:
+                txn.get(module)
                 yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                # 新业务模块可能不在 seed 表内，用 upsert 保证首写落库；
+                # 嵌套事务触及的多个模块在此一并提交。
+                for name, records in txn.records.items():
+                    db.execute(
+                        "INSERT INTO modules(name, records) VALUES(?, ?) "
+                        "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                        (name, json.dumps(records, ensure_ascii=False)),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -56,10 +83,9 @@ class Store:
         return sorted(SEED_ROWS)
 
     def rows(self, module):
-        active = self.active.get()
-        if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+        txn = self.active.get()
+        if txn is not None:
+            return txn.get(module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 

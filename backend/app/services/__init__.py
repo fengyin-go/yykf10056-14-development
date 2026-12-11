@@ -22,6 +22,14 @@ from app.services.handover import HandoverService
 from app.services.seasonplan import SeasonplanService
 from app.services.cropyield import CropyieldService
 from app.services.soil import SoilService
+from app.services.reirrigate import (
+    FieldRuleService,
+    IrrGateService,
+    IrrReceiptService,
+    IrriSyncService,
+    ReirrFormService,
+    reirrigate_domain,
+)
 
 SERVICES: dict[str, BaseModuleService] = {
     "field": FieldService(),
@@ -44,8 +52,16 @@ SERVICES: dict[str, BaseModuleService] = {
     "seasonplan": SeasonplanService(),
     "cropyield": CropyieldService(),
     "soil": SoilService(),
+    "fieldrule": FieldRuleService(),
+    "reirrform": ReirrFormService(),
+    "irrisync": IrriSyncService(),
+    "irrgate": IrrGateService(),
+    "irrreceipt": IrrReceiptService(),
 }
 
 
 def service_for(module: str) -> BaseModuleService | None:
     return SERVICES.get(module)
+
+
+__all__ = ["SERVICES", "service_for", "reirrigate_domain"]
